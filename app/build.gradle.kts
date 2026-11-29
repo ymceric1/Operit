@@ -396,7 +396,8 @@ android {
     defaultConfig {
         applicationId = "com.ai.assistance.operit"
         minSdk = 26
-        targetSdk = 34
+        // 实时活动 / 流体云与 ColorOS 16 的 promoted ongoing notification 需要 targetSdk 36
+        targetSdk = 36
         versionCode = 53
         versionName = "1.12.2+2"
 

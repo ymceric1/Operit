@@ -46,6 +46,13 @@ import com.ai.assistance.operit.integrations.http.ExternalChatHttpServer
 import com.ai.assistance.operit.integrations.http.ExternalChatHttpState
 import com.ai.assistance.operit.services.FloatingChatService
 import com.ai.assistance.operit.services.UIDebuggerService
+import com.ai.assistance.operit.services.keepalive.NetworkHoldGuard
+import com.ai.assistance.operit.services.keepalive.PrivilegedKeepAliveController
+import com.ai.assistance.operit.services.liveactivity.LiveActivityAction
+import com.ai.assistance.operit.services.liveactivity.LiveActivityController
+import com.ai.assistance.operit.services.liveactivity.LiveActivityNotifier
+import com.ai.assistance.operit.services.liveactivity.LiveActivityServiceFacts
+import com.ai.assistance.operit.services.liveactivity.LiveActivitySpec
 import com.ai.assistance.operit.data.preferences.DisplayPreferencesManager
 import com.ai.assistance.operit.data.preferences.WakeWordPreferences
 import com.ai.assistance.operit.data.repository.WorkflowRepository
@@ -565,8 +572,8 @@ class AIForegroundService : Service() {
             stopWakeListeningLocked(releaseProvider = shouldRelease)
         }
 
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, createNotification())
+        refreshServiceNotification()
+        liveActivityController.updateFacts(buildLiveActivityFacts())
     }
 
     private fun startRecordingStateMonitoring() {
@@ -729,6 +736,11 @@ class AIForegroundService : Service() {
     private val workflowRepository by lazy { WorkflowRepository(applicationContext) }
     private val externalHttpPreferences by lazy { ExternalHttpApiPreferences.getInstance(applicationContext) }
 
+    // 流体云 / 实时活动与保活组件：三者共用 serviceScope，随服务一起销毁。
+    private val liveActivityController by lazy { LiveActivityController(applicationContext, serviceScope) }
+    private val keepAliveController by lazy { PrivilegedKeepAliveController(applicationContext, serviceScope) }
+    private val networkHoldGuard by lazy { NetworkHoldGuard(applicationContext, serviceScope) }
+
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var keepAliveOverlayView: View? = null
     private var keepAliveOverlayPermissionLogged = false
@@ -882,6 +894,7 @@ class AIForegroundService : Service() {
         refreshNotification: Boolean = true
     ) {
         externalHttpStateFlow.value = newState
+        liveActivityController.updateFacts(buildLiveActivityFacts())
         if (refreshNotification) {
             refreshServiceNotification()
         }
@@ -942,6 +955,10 @@ class AIForegroundService : Service() {
                 specialUse = runCatching { externalHttpPreferences.getEnabled() }.getOrDefault(false)
             )
         )
+        // 通知重建统一走实时活动控制器，服务内只有一条通知构建路径。
+        liveActivityController.setRenderer { refreshServiceNotification() }
+        liveActivityController.start()
+        networkHoldGuard.start { keepAliveController.reapplyOnNetworkChange() }
         observeRuntimeTaskViewPreference()
         observeBackgroundKeepAlivePreference()
         observeChatRuntimeStats()
@@ -977,9 +994,12 @@ class AIForegroundService : Service() {
                         updateKeepAliveOverlayVisibility()
                         if (enabled) {
                             refreshServiceNotification()
+                            // 开启后台保活时把特权保活策略落一次；命令幂等，重复调用无副作用。
+                            keepAliveController.ensureApplied()
                         } else {
                             stopSelfIfIdle(ignoreAppForeground = true)
                         }
+                        liveActivityController.updateFacts(buildLiveActivityFacts())
                     }
             } catch (e: Exception) {
                 AppLogger.e(TAG, "监听后台保活设置失败: ${e.message}", e)
@@ -989,6 +1009,8 @@ class AIForegroundService : Service() {
 
     private fun updateAiBusyState(isBusy: Boolean) {
         isAiBusy = isBusy
+        // 生成期间持一把带超时的唤醒锁，空闲立即释放。
+        networkHoldGuard.updateBusy(isBusy)
         updateRuntimeTaskViewVisibility()
     }
 
@@ -1254,6 +1276,7 @@ class AIForegroundService : Service() {
             val state = it.getStringExtra(EXTRA_STATE)
             if (state != null) {
                 updateAiBusyState(state == STATE_RUNNING)
+                liveActivityController.updateFacts(buildLiveActivityFacts())
                 val alwaysListeningEnabled = isAlwaysListeningEnabledNow()
                 val externalHttpEnabled =
                     externalHttpStateFlow.value.isRunning || isExternalHttpEnabledNow()
@@ -1296,6 +1319,8 @@ class AIForegroundService : Service() {
         super.onDestroy()
         isRunning.set(false)
         updateAiBusyState(false)
+        liveActivityController.stop()
+        networkHoldGuard.stop()
         hideKeepAliveOverlay()
         stopWakeMonitoring()
         AppLogger.d(TAG, "AI 前台服务已销毁。")
@@ -1857,12 +1882,25 @@ class AIForegroundService : Service() {
         return cleaned
     }
 
+    /** 把服务侧当前职责打包成实时活动事实，聊天运行时的统计由控制器自己补齐。 */
+    private fun buildLiveActivityFacts(): LiveActivityServiceFacts = LiveActivityServiceFacts(
+        characterName = characterName,
+        modelName = null,
+        outputTokens = 0L,
+        contextWindowRatio = 0f,
+        externalHttpPort = externalHttpStateFlow.value.port.takeIf { externalHttpStateFlow.value.isRunning },
+        wakeListening = wakeListeningEnabled,
+        wakeSuspended = wakeListeningSuspendedForIme || wakeListeningSuspendedForExternalRecording || wakeListeningSuspendedForFloatingFullscreen,
+        backgroundKeepAlive = backgroundKeepAliveEnabled
+    )
+
+    /**
+     * 构建常驻通知：静态部分（标题、点击意图、动作）在这里描述，
+     * 动态文案与 Android 16 实时活动字段由 [LiveActivityNotifier] 统一渲染。
+     */
     private fun createNotification(): Notification {
-        // 为了简单起见，使用一个安卓内置图标。
-        // 在实际项目中，应替换为应用的自定义图标。
         val wakeListeningEnabledSnapshot = wakeListeningEnabled
         val wakeListeningSuspendedSnapshot = wakeListeningSuspendedForIme || wakeListeningSuspendedForExternalRecording || wakeListeningSuspendedForFloatingFullscreen
-        val externalHttpSnapshot = externalHttpStateFlow.value
         val title =
             if (isAiBusy) {
                 characterName ?: getString(R.string.service_operit_running)
@@ -1877,39 +1915,6 @@ class AIForegroundService : Service() {
                     getString(R.string.service_operit_running)
                 }
             }
-        val activeConversationCount = chatRuntimeHolder.activeConversationCount.value
-        val currentSessionToolCount = chatRuntimeHolder.currentSessionToolCount.value
-        val contentText =
-            if (isAiBusy && activeConversationCount > 0) {
-                val statsText = getString(
-                    R.string.service_running_stats,
-                    activeConversationCount,
-                    currentSessionToolCount
-                )
-                if (externalHttpSnapshot.isRunning && externalHttpSnapshot.port != null) {
-                    getString(
-                        R.string.service_running_with_http,
-                        statsText,
-                        externalHttpSnapshot.port
-                    )
-                } else {
-                    statsText
-                }
-            } else if (externalHttpSnapshot.isRunning && externalHttpSnapshot.port != null) {
-                getString(
-                    R.string.service_running_http_listening,
-                    externalHttpSnapshot.port
-                )
-            } else {
-                getString(R.string.service_operit_running)
-            }
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setOngoing(true) // 使通知不可被用户清除
-
         val contentIntent = Intent(this, MainActivity::class.java).apply {
             flags =
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -1926,7 +1931,7 @@ class AIForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
         )
-        builder.setContentIntent(contentPendingIntent)
+        val actions = mutableListOf<LiveActivityAction>()
 
         val floatingIntent = Intent(this, FloatingChatService::class.java).apply {
             putExtra("INITIAL_MODE", com.ai.assistance.operit.ui.floating.FloatingMode.FULLSCREEN.name)
@@ -1947,11 +1952,12 @@ class AIForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT
             )
         }
-        builder.addAction(
-            android.R.drawable.ic_btn_speak_now,
-            getString(R.string.service_voice_floating_window),
-            floatingPendingIntent
-        )
+        actions +=
+            LiveActivityAction(
+                iconResId = android.R.drawable.ic_btn_speak_now,
+                title = getString(R.string.service_voice_floating_window),
+                pendingIntent = floatingPendingIntent
+            )
 
         val toggleWakeIntent = Intent(this, AIForegroundService::class.java).apply {
             action = ACTION_TOGGLE_WAKE_LISTENING
@@ -1966,15 +1972,17 @@ class AIForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
         )
-        builder.addAction(
-            android.R.drawable.ic_lock_silent_mode_off,
-            if (wakeListeningEnabledSnapshot) {
-                getString(R.string.service_turn_off_wake)
-            } else {
-                getString(R.string.service_turn_on_wake)
-            },
-            toggleWakePendingIntent
-        )
+        actions +=
+            LiveActivityAction(
+                iconResId = android.R.drawable.ic_lock_silent_mode_off,
+                title =
+                    if (wakeListeningEnabledSnapshot) {
+                        getString(R.string.service_turn_off_wake)
+                    } else {
+                        getString(R.string.service_turn_on_wake)
+                    },
+                pendingIntent = toggleWakePendingIntent
+            )
 
         val exitIntent = Intent(this, AIForegroundService::class.java).apply {
             action = ACTION_EXIT_APP
@@ -1990,11 +1998,12 @@ class AIForegroundService : Service() {
             }
         )
 
-        builder.addAction(
-            android.R.drawable.ic_menu_close_clear_cancel,
-            getString(R.string.service_exit),
-            exitPendingIntent
-        )
+        actions +=
+            LiveActivityAction(
+                iconResId = android.R.drawable.ic_menu_close_clear_cancel,
+                title = getString(R.string.service_exit),
+                pendingIntent = exitPendingIntent
+            )
 
         if (isAiBusy) {
             val cancelIntent = Intent(this, AIForegroundService::class.java).apply {
@@ -2011,14 +2020,27 @@ class AIForegroundService : Service() {
                 }
             )
 
-            builder.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.service_stop),
-                pendingIntent
-            )
+            actions +=
+                LiveActivityAction(
+                    iconResId = android.R.drawable.ic_menu_close_clear_cancel,
+                    title = getString(R.string.service_stop),
+                    pendingIntent = pendingIntent
+                )
         }
 
-        return builder.build()
+        val spec =
+            LiveActivitySpec(
+                channelId = CHANNEL_ID,
+                title = title,
+                contentIntent = contentPendingIntent,
+                actions = actions
+            )
+        return LiveActivityNotifier.build(
+            this,
+            spec,
+            liveActivityController.currentSnapshot(),
+            System.currentTimeMillis()
+        )
     }
     
 }

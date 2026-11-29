@@ -226,6 +226,11 @@ class MessageProcessingDelegate(
     val currentTurnToolInvocationCountByChatId: StateFlow<Map<String, Int>> =
         _currentTurnToolInvocationCountByChatId.asStateFlow()
 
+    // 当前轮 AI 响应轮次计数（每开始一次响应轮 +1），供流体云胶囊展示“轮数”。
+    private val _currentTurnRoundCountByChatId = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val currentTurnRoundCountByChatId: StateFlow<Map<String, Int>> =
+        _currentTurnRoundCountByChatId.asStateFlow()
+
     private data class ActiveStreamingTurn(
         val message: ChatMessage,
         val segmentedMessages: MutableList<ChatMessage>? = null,
@@ -555,6 +560,7 @@ class MessageProcessingDelegate(
 
             try {
                 clearCurrentTurnToolInvocationCount(chatId)
+                clearCurrentTurnRoundCount(chatId)
                 AIMessageManager.cancelOperation(chatId)
 
                 jobsToCancel.forEach { job -> job.cancel() }
@@ -713,6 +719,26 @@ class MessageProcessingDelegate(
         _currentTurnToolInvocationCountByChatId.value = updated
     }
 
+    private fun setCurrentTurnRoundCount(chatId: String, round: Int) {
+        // 忽略非正数，避免无效轮次污染计数。
+        if (round <= 0) return
+        val updated = _currentTurnRoundCountByChatId.value.toMutableMap()
+        updated[chatId] = round
+        _currentTurnRoundCountByChatId.value = updated
+    }
+
+    private fun resetCurrentTurnRoundCount(chatId: String) {
+        val updated = _currentTurnRoundCountByChatId.value.toMutableMap()
+        updated[chatId] = 0
+        _currentTurnRoundCountByChatId.value = updated
+    }
+
+    private fun clearCurrentTurnRoundCount(chatId: String) {
+        val updated = _currentTurnRoundCountByChatId.value.toMutableMap()
+        updated.remove(chatId)
+        _currentTurnRoundCountByChatId.value = updated
+    }
+
     fun sendUserMessage(
             attachments: List<AttachmentInfo> = emptyList(),
             chatId: String,
@@ -768,6 +794,7 @@ class MessageProcessingDelegate(
             clearUserMessageDraft(chatId)
         }
         resetCurrentTurnToolInvocationCount(chatId)
+        resetCurrentTurnRoundCount(chatId)
         chatRuntime.responseStream = null
         chatRuntime.activeStreamingTurn = null
         chatRuntime.isLoading.value = true
@@ -1192,6 +1219,7 @@ class MessageProcessingDelegate(
                     onToolInvocation = {
                         incrementCurrentTurnToolInvocationCount(chatId)
                     },
+                    onResponseRound = { round -> setCurrentTurnRoundCount(chatId, round) },
                     notifyReplyOverride = turnOptions.notifyReply,
                     chatModelConfigIdOverride = chatModelConfigIdOverride,
                     chatModelIndexOverride = chatModelIndexOverride,
@@ -1729,6 +1757,7 @@ class MessageProcessingDelegate(
         var shouldResetInputStateToIdle = false
         chatRuntime.sendJob = currentJob
         resetCurrentTurnToolInvocationCount(chatId)
+        resetCurrentTurnRoundCount(chatId)
         chatRuntime.isLoading.value = true
         updateGlobalLoadingState()
         setChatInputProcessingState(
@@ -1809,6 +1838,7 @@ class MessageProcessingDelegate(
                     groupOrchestrationMode = groupOrchestrationMode,
                     groupParticipantNamesText = groupParticipantNamesText,
                     onToolInvocation = { incrementCurrentTurnToolInvocationCount(chatId) },
+                    onResponseRound = { round -> setCurrentTurnRoundCount(chatId, round) },
                     chatModelConfigIdOverride = chatModelConfigIdOverride,
                     chatModelIndexOverride = chatModelIndexOverride,
                     memorySpaceIdOverride = memorySpaceIdOverride,
@@ -1946,6 +1976,7 @@ class MessageProcessingDelegate(
         } finally {
             if (chatRuntime.activeTurnId == turnId) {
                 clearCurrentTurnToolInvocationCount(chatId)
+                clearCurrentTurnRoundCount(chatId)
                 if (chatRuntime.sendJob === currentJob) {
                     chatRuntime.sendJob = null
                 }
@@ -2089,6 +2120,7 @@ class MessageProcessingDelegate(
             updateGlobalLoadingState()
         }
         clearCurrentTurnToolInvocationCount(chatId)
+        clearCurrentTurnRoundCount(chatId)
     }
 
     /**

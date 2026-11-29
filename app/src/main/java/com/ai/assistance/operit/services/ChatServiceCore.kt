@@ -416,6 +416,9 @@ class ChatServiceCore(
     val currentTurnToolInvocationCountByChatId: StateFlow<Map<String, Int>>
         get() = messageProcessingDelegate.currentTurnToolInvocationCountByChatId
 
+    val currentTurnRoundCountByChatId: StateFlow<Map<String, Int>>
+        get() = messageProcessingDelegate.currentTurnRoundCountByChatId
+
     val scrollToBottomEvent: SharedFlow<Unit>
         get() = messageProcessingDelegate.scrollToBottomEvent
 

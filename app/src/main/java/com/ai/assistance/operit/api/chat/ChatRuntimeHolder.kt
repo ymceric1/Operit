@@ -7,6 +7,8 @@ import com.ai.assistance.operit.core.chat.hooks.ChatRuntimeHookRegistry
 import com.ai.assistance.operit.data.model.InputProcessingState
 import com.ai.assistance.operit.services.ChatServiceCore
 import com.ai.assistance.operit.services.core.ChatSelectionMode
+import com.ai.assistance.operit.services.liveactivity.LiveActivityPhase
+import com.ai.assistance.operit.services.liveactivity.LiveActivityRuntimeState
 import com.ai.assistance.operit.util.AppLogger
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,10 @@ class ChatRuntimeHolder private constructor(context: Context) {
     val activeConversationCount: StateFlow<Int> = _activeConversationCount.asStateFlow()
     private val _currentSessionToolCount = MutableStateFlow(0)
     val currentSessionToolCount: StateFlow<Int> = _currentSessionToolCount.asStateFlow()
+    // 聚合主/浮窗两套运行时的流体云状态，供状态栏胶囊展示轮数与工具调用。
+    private val _liveActivity = MutableStateFlow(LiveActivityRuntimeState())
+    val liveActivity: StateFlow<LiveActivityRuntimeState> = _liveActivity.asStateFlow()
+    @Volatile private var liveActivityStartedAtMs: Long = 0L
 
     init {
         ChatRuntimeSlot.values().forEach { slot ->
@@ -34,6 +40,7 @@ class ChatRuntimeHolder private constructor(context: Context) {
         }
         setupCrossSessionSync()
         observeStats()
+        observeLiveActivity()
         observeRuntimeHooks()
     }
 
@@ -77,6 +84,63 @@ class ChatRuntimeHolder private constructor(context: Context) {
             }.collect { count ->
                 _currentSessionToolCount.value = count
             }
+        }
+    }
+
+    private data class RuntimeSlice(
+        val activeChatIds: Set<String>,
+        val states: Map<String, InputProcessingState>,
+        val toolCounts: Map<String, Int>,
+        val roundCounts: Map<String, Int>
+    )
+
+    private fun observeLiveActivity() {
+        val mainCore = getCore(ChatRuntimeSlot.MAIN)
+        val floatingCore = getCore(ChatRuntimeSlot.FLOATING)
+        val mainSlice = combine(mainCore.activeStreamingChatIds, mainCore.inputProcessingStateByChatId, mainCore.currentTurnToolInvocationCountByChatId, mainCore.currentTurnRoundCountByChatId) { active, states, tools, rounds -> RuntimeSlice(active, states, tools, rounds) }
+        val floatingSlice = combine(floatingCore.activeStreamingChatIds, floatingCore.inputProcessingStateByChatId, floatingCore.currentTurnToolInvocationCountByChatId, floatingCore.currentTurnRoundCountByChatId) { active, states, tools, rounds -> RuntimeSlice(active, states, tools, rounds) }
+        runtimeScope.launch {
+            combine(mainSlice, floatingSlice) { main, floating ->
+                RuntimeSlice(main.activeChatIds + floating.activeChatIds, main.states + floating.states, main.toolCounts + floating.toolCounts, main.roundCounts + floating.roundCounts)
+            }.collect { slice -> publishLiveActivity(slice) }
+        }
+    }
+
+    private fun publishLiveActivity(slice: RuntimeSlice) {
+        val phase = resolveLiveActivityPhase(slice.activeChatIds, slice.states)
+        val busy = phase != LiveActivityPhase.IDLE
+        if (busy) { if (liveActivityStartedAtMs == 0L) liveActivityStartedAtMs = System.currentTimeMillis() } else { liveActivityStartedAtMs = 0L }
+        val toolCalls = slice.activeChatIds.sumOf { slice.toolCounts[it] ?: 0 }
+        val rounds = slice.activeChatIds.sumOf { slice.roundCounts[it] ?: 0 }
+        var toolName: String? = null
+        for (chatId in slice.activeChatIds) {
+            val state = slice.states[chatId]
+            if (state is InputProcessingState.ExecutingTool) { toolName = state.toolName; break }
+            if (state is InputProcessingState.ToolProgress) { toolName = state.toolName }
+        }
+        _liveActivity.value = LiveActivityRuntimeState(phase = phase, rounds = rounds, toolCalls = toolCalls, activeConversations = slice.activeChatIds.size, toolName = toolName, startedAtMs = liveActivityStartedAtMs)
+    }
+
+    private fun resolveLiveActivityPhase(activeChatIds: Set<String>, states: Map<String, InputProcessingState>): LiveActivityPhase {
+        if (activeChatIds.isEmpty()) return LiveActivityPhase.IDLE
+        var hasTool = false
+        var hasSummary = false
+        var allConnecting = true
+        for (chatId in activeChatIds) {
+            when (states[chatId]) {
+                is InputProcessingState.ExecutingTool,
+                is InputProcessingState.ToolProgress,
+                is InputProcessingState.ProcessingToolResult -> hasTool = true
+                is InputProcessingState.Summarizing -> { hasSummary = true; allConnecting = false }
+                is InputProcessingState.Connecting -> Unit
+                else -> allConnecting = false
+            }
+        }
+        return when {
+            hasTool -> LiveActivityPhase.TOOL
+            hasSummary -> LiveActivityPhase.SUMMARIZING
+            allConnecting -> LiveActivityPhase.CONNECTING
+            else -> LiveActivityPhase.GENERATING
         }
     }
 

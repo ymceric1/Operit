@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Operit 流体云图标：实心圆盘（外环）+ 中心「O」形圆环。
+     两级环之间的空隙为透明负空间，因此在系统单色 tint（通知栏 / 状态栏 / 流体云）下
+     仍然保持可辨识的轮廓，不依赖双色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 外圈：半径 9.5 的实心圆盘，中心挖出半径 6.5 的圆（evenOdd 形成厚环） -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M12,2.5a9.5,9.5 0 1,0 0,19a9.5,9.5 0 1,0 0,-19z M12,5.5a6.5,6.5 0 1,1 0,13a6.5,6.5 0 1,1 0,-13z" />
+
+    <!-- 中心「O」：半径 5 的外圆 + 半径 3.2 的内圆，evenOdd 形成闭合圆环 -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M12,7a5,5 0 1,0 0,10a5,5 0 1,0 0,-10z M12,8.8a3.2,3.2 0 1,1 0,6.4a3.2,3.2 0 1,1 0,-6.4z" />
+</vector>

@@ -7713,6 +7713,30 @@
     <string name="service_running_wake_pause">Operit 正在运行（唤醒暂停）</string>
     <string name="service_running_wake_listening">Operit 正在运行（唤醒监听中）</string>
     <string name="service_running_stats">运行对话 %1$d · 调用工具 %2$d</string>
+
+    <!-- 流体云 / 实时活动 -->
+    <string name="live_activity_phase_idle">空闲</string>
+    <string name="live_activity_phase_connecting">连接中</string>
+    <string name="live_activity_phase_generating">生成中</string>
+    <string name="live_activity_phase_tool">执行工具</string>
+    <string name="live_activity_phase_summarizing">总结上下文</string>
+    <string name="live_activity_phase_done">已完成</string>
+    <string name="live_activity_phase_error">出错了</string>
+    <string name="live_activity_short_generating">生成 %1$s</string>
+    <string name="live_activity_short_connecting">连接 %1$s</string>
+    <string name="live_activity_short_tool">工具 %1$s</string>
+    <string name="live_activity_short_summarizing">总结中</string>
+    <string name="live_activity_collapsed">第 %1$d 轮 · 工具 %2$d · %3$s</string>
+    <string name="live_activity_expanded_rounds">第 %1$d 轮 · 工具调用 %2$d 次</string>
+    <string name="live_activity_expanded_phase">当前：%1$s · 已用 %2$s · 工具 %3$s</string>
+    <string name="live_activity_expanded_model">模型：%1$s</string>
+    <string name="live_activity_expanded_tokens">输出 %1$d tokens · 上下文占用 %2$d%%</string>
+    <string name="live_activity_expanded_duties">后台职责：%1$s</string>
+    <string name="live_activity_duty_http">外部 HTTP :%1$d</string>
+    <string name="live_activity_duty_wake_listening">唤醒监听中</string>
+    <string name="live_activity_duty_wake_suspended">唤醒监听已暂停</string>
+    <string name="live_activity_duty_keep_alive">后台保活</string>
+    <string name="live_activity_idle_keep_alive">Operit 后台常驻中</string>
     <string name="service_running_http_listening">外部 HTTP 正在监听端口 %1$d</string>
     <string name="service_running_with_http">%1$s · 外部 HTTP %2$d</string>
     <string name="service_voice_floating_window">语音悬浮窗</string>

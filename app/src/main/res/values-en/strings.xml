@@ -7189,6 +7189,30 @@
     <string name="service_running_wake_pause">Operit is running (wake paused)</string>
     <string name="service_running_wake_listening">Operit is running (wake listening)</string>
     <string name="service_running_stats">Conversations %1$d · Tools %2$d</string>
+
+    <!-- Live activity / dynamic island -->
+    <string name="live_activity_phase_idle">Idle</string>
+    <string name="live_activity_phase_connecting">Connecting</string>
+    <string name="live_activity_phase_generating">Generating</string>
+    <string name="live_activity_phase_tool">Running tool</string>
+    <string name="live_activity_phase_summarizing">Summarizing context</string>
+    <string name="live_activity_phase_done">Completed</string>
+    <string name="live_activity_phase_error">Failed</string>
+    <string name="live_activity_short_generating">Generating %1$s</string>
+    <string name="live_activity_short_connecting">Connecting %1$s</string>
+    <string name="live_activity_short_tool">Tool %1$s</string>
+    <string name="live_activity_short_summarizing">Summarizing</string>
+    <string name="live_activity_collapsed">Round %1$d · Tools %2$d · %3$s</string>
+    <string name="live_activity_expanded_rounds">Round %1$d · %2$d tool calls</string>
+    <string name="live_activity_expanded_phase">Now: %1$s · %2$s elapsed · %3$s</string>
+    <string name="live_activity_expanded_model">Model: %1$s</string>
+    <string name="live_activity_expanded_tokens">Output %1$d tokens · Context %2$d%%</string>
+    <string name="live_activity_expanded_duties">Background duties: %1$s</string>
+    <string name="live_activity_duty_http">External HTTP :%1$d</string>
+    <string name="live_activity_duty_wake_listening">Wake listening</string>
+    <string name="live_activity_duty_wake_suspended">Wake listening paused</string>
+    <string name="live_activity_duty_keep_alive">Background keep-alive</string>
+    <string name="live_activity_idle_keep_alive">Operit running in background</string>
     <string name="service_running_http_listening">External HTTP listening on port %1$d</string>
     <string name="service_running_with_http">%1$s · HTTP %2$d</string>
     <string name="service_voice_floating_window">Voice floating window</string>

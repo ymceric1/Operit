@@ -326,6 +326,8 @@ class EnhancedAIService private constructor(private val context: Context) {
 
         fun onToolInvocation(toolName: String) {}
 
+        fun onResponseRound(round: Int) {}
+
         fun onSubtaskToolResult(recordJson: String) {}
 
         fun onSubtaskCompleted(outcomeJson: String) {}
@@ -355,6 +357,7 @@ class EnhancedAIService private constructor(private val context: Context) {
         var proxySenderName: String? = null,
         var callbacks: SendMessageCallbacks? = null,
         var onToolInvocation: (suspend (String) -> Unit)? = null,
+        var onResponseRound: (suspend (Int) -> Unit)? = null,
         var notifyReplyOverride: Boolean? = null,
         var chatModelConfigIdOverride: String? = null,
         var chatModelIndexOverride: Int? = null,
@@ -450,7 +453,8 @@ class EnhancedAIService private constructor(private val context: Context) {
          * must therefore add the length of everything emitted before the round started, otherwise a
          * later round's rollback would address the beginning of the whole response.
          */
-        var emittedLength: Int = 0
+        var emittedLength: Int = 0,
+        val onResponseRound: (suspend (Int) -> Unit)? = null
     )
 
     private val activeExecutionContexts = ConcurrentHashMap<Int, MessageExecutionContext>()
@@ -512,8 +516,9 @@ class EnhancedAIService private constructor(private val context: Context) {
     }
 
     private suspend fun startAssistantResponseRound(context: MessageExecutionContext) {
-        context.roundManager.startNewRound()
+        val round = context.roundManager.startNewRound()
         context.streamBuffer.clear()
+        context.onResponseRound?.invoke(round)
     }
 
     // Coroutine management
@@ -991,6 +996,15 @@ class EnhancedAIService private constructor(private val context: Context) {
             } else {
                 null
             }
+        val onResponseRound: (suspend (Int) -> Unit)? =
+            if (options.onResponseRound != null || callbacks != null) {
+                { round ->
+                    options.onResponseRound?.invoke(round)
+                    callbacks?.onResponseRound(round)
+                }
+            } else {
+                null
+            }
 
         AppLogger.d(TAG, "sendMessage调用开始: 功能类型=$functionType, 提示词类型=$promptFunctionType")
         accumulatedInputTokenCount = 0L
@@ -1012,6 +1026,7 @@ class EnhancedAIService private constructor(private val context: Context) {
                             callbacks?.onSubtaskToolResult(recordJson)
                         }
                     },
+                    onResponseRound = onResponseRound,
                 )
             registerExecutionContext(execContext)
             // One execution publishes every tool round into a single response stream, while each
